@@ -93,17 +93,21 @@ class KeysController < ApplicationController
       else
         @search_fild = params[:search_fild]
       end
+      # Only projects whose passwords the current user may see:
+      # admins see every active project; other users only see projects they
+      # are a member of AND where their role grants a vault permission.
       if User.current.admin?
-        @projects = Project.active  
+        @projects = Project.active
       else
-        @projects = User.current.projects.active
+        @projects = vault_allowed_projects
       end
-      
+      allowed_project_ids = @projects.pluck(:id)
+
       if @query.present?
         if @query.match(/#/)
           tag_string = (@query.match(/(#)([^,]+)/))[2]
           tag = Vault::Tag.find_by_name(tag_string)
-          @keys = tag.nil? ? nil : tag.keys.where(project: @project)
+          @keys = tag.nil? ? nil : tag.keys
         else
           if params[:search_fild] == 'name'
             @keys = Vault::Key.where(name: @query)
@@ -118,7 +122,10 @@ class KeysController < ApplicationController
         @keys = Vault::Key.all
       end
 
-      if @keys.present? && params[:project_id].present?
+      # Hide keys of projects the user has no access to
+      @keys = @keys.where(project_id: allowed_project_ids) unless @keys.nil?
+
+      if !@keys.nil? && params[:project_id].present?
         @keys = @keys.where(project_id: params[:project_id])
       end
 
@@ -142,6 +149,8 @@ class KeysController < ApplicationController
         format.pdf
         format.json { render json: @keys }
       end
+    else
+      deny_access
     end
   end
 
@@ -238,6 +247,18 @@ class KeysController < ApplicationController
   end
 
   private
+
+  VAULT_VIEW_PERMISSIONS = [:view_keys, :edit_keys, :whitelist_keys, :manage_whitelist_keys].freeze
+
+  # Active projects where the current user is a member, the "keys" module is
+  # enabled and one of the user's roles grants a permission to see keys.
+  def vault_allowed_projects
+    user = User.current
+    ids = VAULT_VIEW_PERMISSIONS.flat_map do |perm|
+      Project.where(Project.allowed_to_condition(user, perm, member: true)).pluck(:id)
+    end.uniq
+    Project.active.where(id: ids).order(:name)
+  end
 
   def find_key
     @key=Vault::Key.find(params[:id])
