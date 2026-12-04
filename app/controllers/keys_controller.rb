@@ -93,16 +93,14 @@ class KeysController < ApplicationController
       else
         @search_fild = params[:search_fild]
       end
-      # Project-level restriction: admins see every active project; other
-      # users only see projects they are a member of AND where their role
-      # grants a vault permission.
-      if User.current.admin?
-        @projects = Project.active
-        full_access_project_ids = @projects.pluck(:id)
+      # Project-level restriction: admins see passwords of every project;
+      # other users only see projects they are a member of AND where their
+      # role grants a vault permission.
+      is_admin = User.current.admin?
+      if is_admin
+        @projects = Project.order(:name)
       else
-        full_access_project_ids = vault_project_ids(VAULT_FULL_PERMISSIONS)
-        whitelist_only_ids = vault_project_ids([:whitelist_keys]) - full_access_project_ids
-        @projects = Project.active.where(id: full_access_project_ids + whitelist_only_ids).order(:name)
+        @projects = Project.active.where(id: vault_project_ids(VAULT_VIEW_PERMISSIONS)).order(:name)
       end
       allowed_project_ids = @projects.pluck(:id)
 
@@ -125,7 +123,8 @@ class KeysController < ApplicationController
         @keys = Vault::Key.all
       end
 
-      # Hide keys of projects the user has no access to
+      # Hide keys of projects the user has no access to (for admins this is
+      # every project; it only drops keys whose project no longer exists)
       @keys = @keys.where(project_id: allowed_project_ids) unless @keys.nil?
 
       if !@keys.nil? && params[:project_id].present?
@@ -133,15 +132,11 @@ class KeysController < ApplicationController
       end
 
       @keys = @keys.order(sort_clause) unless @keys.nil?
-      # Password-level restriction:
-      # - a password with a whitelist is only shown to the users/groups on it;
-      # - where the user's role only has "whitelist_keys", a password is shown
-      #   only if access to it was explicitly given to the user.
-      unless @keys.nil?
-        @keys = @keys.select do |key|
-          key.whitelisted?(User, key.project) &&
-            (full_access_project_ids.include?(key.project_id) || key.explicitly_whitelisted?(User.current))
-        end
+      # Password-level restriction: admins see every password. Other users
+      # only see a password if access to it was explicitly given to them
+      # (directly or via a group); a password with no user list is admin-only.
+      unless @keys.nil? || is_admin
+        @keys = @keys.select { |key| key.explicitly_whitelisted?(User.current) }
       end
       @keys = [] if @keys.nil? #hack for decryption
 
@@ -260,9 +255,8 @@ class KeysController < ApplicationController
 
   private
 
-  # Permissions that let a user see every password of a project
-  # (still subject to each password's own whitelist).
-  VAULT_FULL_PERMISSIONS = [:view_keys, :edit_keys, :manage_whitelist_keys].freeze
+  # Any of these role permissions gives project-level access to the vault.
+  VAULT_VIEW_PERMISSIONS = [:view_keys, :edit_keys, :whitelist_keys, :manage_whitelist_keys].freeze
 
   # Ids of active projects where the current user is a member, the "keys"
   # module is enabled and one of the user's roles grants one of +perms+.
