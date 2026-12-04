@@ -79,6 +79,15 @@ module Vault
       return self.whitelist.split(",").include?(user.current.id.to_s)
     end
 
+    # True only when access to this password was explicitly given to +user+,
+    # directly or through one of their groups (an empty whitelist is not a grant).
+    def explicitly_whitelisted?(user)
+      return false if self.whitelist.blank?
+      ids = self.whitelist.split(",").map(&:strip)
+      return true if ids.include?(user.id.to_s)
+      (ids & user.groups.map { |g| g.id.to_s }).any?
+    end
+
   end
 
   class Vault::KeysVaultTags < ActiveRecord::Base
