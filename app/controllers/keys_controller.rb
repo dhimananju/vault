@@ -93,12 +93,13 @@ class KeysController < ApplicationController
       else
         @search_fild = params[:search_fild]
       end
-      # Project-level restriction: admins see passwords of every project;
-      # other users only see projects they are a member of AND where their
-      # role grants a vault permission.
+      # Project-level restriction: admins see passwords of every active
+      # project (archived/closed projects are hidden); other users only see
+      # active projects they are a member of AND where their role grants a
+      # vault permission.
       is_admin = User.current.admin?
       if is_admin
-        @projects = Project.order(:name)
+        @projects = Project.active.order(:name)
       else
         @projects = Project.active.where(id: vault_project_ids(VAULT_VIEW_PERMISSIONS)).order(:name)
       end
@@ -123,8 +124,7 @@ class KeysController < ApplicationController
         @keys = Vault::Key.all
       end
 
-      # Hide keys of projects the user has no access to (for admins this is
-      # every project; it only drops keys whose project no longer exists)
+      # Hide keys of projects the user has no access to or that are not active
       @keys = @keys.where(project_id: allowed_project_ids) unless @keys.nil?
 
       if !@keys.nil? && params[:project_id].present?
